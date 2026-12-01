@@ -16,12 +16,15 @@ import {
   disableEzvizEncryption,
   getAccessToken,
   getDeviceVerificationCode,
+  getEzvizApiBaseUrl,
   hasEzvizCredentials,
   hasValidAccessToken,
+  isEzvizMediaUrl,
   recoverEzvizTokenAfter10002,
   refreshEzvizToken,
   saveDeviceVerificationCode,
   subscribeEzvizAuth,
+  toProxiedEzvizHlsUrl,
 } from '../lib/ezvizAuth';
 import {
   ECO_SLEEP_OPTIONS,
@@ -156,6 +159,10 @@ export function prewarmHikvisionCameras(
   }
 }
 
+// Si el navegador rechaza el certificado TLS directo de vtmvirginia.ezvizlife.com,
+// se activa automáticamente el proxy HLS de Cloudflare Workers para el resto de la sesión.
+let preferEzvizHlsProxy = false;
+
 export async function fetchEzvizLiveHls(
   channel: number,
   serial: string,
@@ -186,7 +193,7 @@ export async function fetchEzvizLiveHls(
       const validateCode = explicitCode || getDeviceVerificationCode(devSerial) || (devSerial === 'FF9363270' ? 'LBNZYU' : 'HELGDM');
       const queryStream = async (overrideToken?: string) => {
         const activeToken = overrideToken || getAccessToken();
-        const res = await fetch('https://iusopen.ezvizlife.com/api/lapp/v2/live/address/get', {
+        const res = await fetch(`${getEzvizApiBaseUrl()}/api/lapp/v2/live/address/get`, {
           method: 'POST',
           signal: controller.signal,
           headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
@@ -251,7 +258,7 @@ export async function fetchEzvizLiveHls(
 async function fetchEzvizLiveCapture(channel: number, serial: string): Promise<string | null> {
   const devSerial = serial || 'F31700438';
   const queryCapture = async (overrideToken?: string) => {
-    const res = await fetch('https://iusopen.ezvizlife.com/api/lapp/device/capture', {
+    const res = await fetch(`${getEzvizApiBaseUrl()}/api/lapp/device/capture`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       body: new URLSearchParams({
@@ -1023,7 +1030,7 @@ const LiveCameraPlayerComponent: React.FC<LiveCameraPlayerProps> = ({
           id: ezuikitContainerId,
           accessToken: getAccessToken(),
           url: ezopenUrl,
-          env: { domain: 'https://iusopen.ezvizlife.com' },
+          env: { domain: getEzvizApiBaseUrl() },
           width: width,
           height: height,
           autoplay: true,
@@ -1371,11 +1378,26 @@ const LiveCameraPlayerComponent: React.FC<LiveCameraPlayerProps> = ({
     video.muted = isMutedRef.current;
     startTimer();
 
+    let nativeErrorHandler: (() => void) | null = null;
     if (useNative) {
-      video.addEventListener('error', restart);
-      video.src = liveHlsUrl;
+      const nativeSource = preferEzvizHlsProxy ? toProxiedEzvizHlsUrl(liveHlsUrl) : liveHlsUrl;
+      let triedNativeProxy = preferEzvizHlsProxy;
+      nativeErrorHandler = () => {
+        if (!triedNativeProxy && isEzvizMediaUrl(liveHlsUrl)) {
+          triedNativeProxy = true;
+          preferEzvizHlsProxy = true;
+          video.src = toProxiedEzvizHlsUrl(liveHlsUrl);
+          video.load();
+          return;
+        }
+        restart();
+      };
+      video.addEventListener('error', nativeErrorHandler);
+      video.src = nativeSource;
     } else if (Hls.isSupported()) {
       const isHd = streamQuality === '1';
+      let triedHlsProxy = preferEzvizHlsProxy;
+      const initialHlsSource = preferEzvizHlsProxy ? toProxiedEzvizHlsUrl(liveHlsUrl) : liveHlsUrl;
       hls = new Hls({
         lowLatencyMode: false,
         startFragPrefetch: true,
@@ -1396,7 +1418,16 @@ const LiveCameraPlayerComponent: React.FC<LiveCameraPlayerProps> = ({
       });
       hls.on(Hls.Events.ERROR, (_event, error) => {
         if (disposed || !error.fatal) return;
-        if (error.type === Hls.ErrorTypes.NETWORK_ERROR && !networkRecovery && hlsLiveReadyRef.current) {
+        if (
+          error.type === Hls.ErrorTypes.NETWORK_ERROR &&
+          !triedHlsProxy &&
+          isEzvizMediaUrl(liveHlsUrl)
+        ) {
+          triedHlsProxy = true;
+          preferEzvizHlsProxy = true;
+          hls?.loadSource(toProxiedEzvizHlsUrl(liveHlsUrl));
+          hls?.startLoad();
+        } else if (error.type === Hls.ErrorTypes.NETWORK_ERROR && !networkRecovery && hlsLiveReadyRef.current) {
           networkRecovery = true;
           hls?.startLoad();
         } else if (error.type === Hls.ErrorTypes.MEDIA_ERROR && !mediaRecovery) {
@@ -1406,7 +1437,7 @@ const LiveCameraPlayerComponent: React.FC<LiveCameraPlayerProps> = ({
           restart();
         }
       });
-      hls.loadSource(liveHlsUrl);
+      hls.loadSource(initialHlsSource);
       hls.attachMedia(video);
     } else {
       restart();
@@ -1419,7 +1450,7 @@ const LiveCameraPlayerComponent: React.FC<LiveCameraPlayerProps> = ({
       document.removeEventListener('visibilitychange', resume);
       video.removeEventListener('playing', onPlaying);
       video.removeEventListener('canplay', play);
-      video.removeEventListener('error', restart);
+      if (nativeErrorHandler) video.removeEventListener('error', nativeErrorHandler);
       hls?.destroy();
       if (hlsRef.current === hls) hlsRef.current = null;
       if (useNative) {

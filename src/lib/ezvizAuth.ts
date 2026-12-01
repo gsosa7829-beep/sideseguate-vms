@@ -11,6 +11,44 @@
 import type { Camera } from './types';
 import { isCamera4gDevice } from './ocos4gMonitor';
 
+/**
+ * Proxy HTTPS desplegado en Cloudflare Workers con certificado TLS moderno.
+ * Evita errores net::ERR_CERT_AUTHORITY_INVALID en Chrome 158+ causados por
+ * el certificado de *.ezvizlife.com encadenado a GlobalSign Root CA - R3.
+ */
+export const EZVIZ_PROXY_BASE_URL =
+  'https://global-tech-ezviz-proxy.global-tech-gt.workers.dev';
+
+export function getEzvizApiBaseUrl(): string {
+  try {
+    const custom = (import.meta as any)?.env?.VITE_EZVIZ_PROXY_URL;
+    if (typeof custom === 'string' && custom.trim().startsWith('https://')) {
+      return custom.trim().replace(/\/+$/, '');
+    }
+  } catch {
+    // Fallback al Worker de producción
+  }
+  return EZVIZ_PROXY_BASE_URL;
+}
+
+export function isEzvizMediaUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== 'https:') return false;
+    const host = parsed.hostname.toLowerCase();
+    return host === 'ezvizlife.com' || host.endsWith('.ezvizlife.com');
+  } catch {
+    return false;
+  }
+}
+
+export function toProxiedEzvizHlsUrl(rawUrl: string): string {
+  if (!rawUrl || !isEzvizMediaUrl(rawUrl)) return rawUrl;
+  const base = getEzvizApiBaseUrl();
+  if (rawUrl.startsWith(`${base}/hls?`)) return rawUrl;
+  return `${base}/hls?url=${encodeURIComponent(rawUrl)}`;
+}
+
 export interface EzvizAuthConfig {
   appKey: string;
   appSecret: string;
@@ -528,7 +566,7 @@ export async function refreshEzvizToken(
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 12_000);
 
-      const res = await fetch('https://iusopen.ezvizlife.com/api/lapp/token/get', {
+      const res = await fetch(`${getEzvizApiBaseUrl()}/api/lapp/token/get`, {
         method: 'POST',
         signal: controller.signal,
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
@@ -613,7 +651,7 @@ export async function verifyTokenLive(serial: string = 'FF9363270'): Promise<{
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 8000);
 
-    const res = await fetch('https://iusopen.ezvizlife.com/api/lapp/device/info', {
+    const res = await fetch(`${getEzvizApiBaseUrl()}/api/lapp/device/info`, {
       method: 'POST',
       signal: controller.signal,
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
@@ -739,9 +777,10 @@ export async function disableEzvizEncryption(
   saveDeviceVerificationCode(cleanSerial, cleanCode);
 
   const sendRequest = async (tokenOverride?: string) => {
+    const apiBase = getEzvizApiBaseUrl();
     const endpoints = [
-      'https://open.ezvizlife.com/api/lapp/device/encrypt/off',
-      'https://iusopen.ezvizlife.com/api/lapp/device/encrypt/off',
+      `${apiBase}/open-api/lapp/device/encrypt/off`,
+      `${apiBase}/api/lapp/device/encrypt/off`,
     ];
     let lastResult: any = null;
 

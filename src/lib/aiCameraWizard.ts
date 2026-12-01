@@ -91,6 +91,7 @@ import {
   disableEzvizEncryption,
   extractLatestEzvizTokenFromCameras,
   getAccessToken,
+  getEzvizApiBaseUrl,
   hasEzvizCredentials,
   recoverEzvizTokenAfter10002,
   refreshEzvizToken,
@@ -110,7 +111,7 @@ async function postEzvizOpenApi(
   params: Record<string, string>
 ): Promise<any | null> {
   const send = async (tokenOverride?: string) => {
-    const res = await fetch(`https://iusopen.ezvizlife.com${path}`, {
+    const res = await fetch(`${getEzvizApiBaseUrl()}${path}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       body: new URLSearchParams({
