@@ -275,7 +275,9 @@ function is4gOrP2pCarrier(cam) {
     name.includes('ocos') ||
     name.includes('ocós') ||
     serial === 'F31700438' ||
+    serial === 'K26339151' ||
     id.includes('cementerio') ||
+    id.includes('rosario') ||
     id.includes('hilook') ||
     name.includes('cementerio')
   );
