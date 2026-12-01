@@ -13,24 +13,41 @@
  */
 
 const ALLOWED_HLS_PORTS = new Set(['', '443', '4443']);
+const BLOCKED_FORWARD_HEADERS = new Set([
+  'host',
+  'origin',
+  'referer',
+  'connection',
+  'keep-alive',
+  'transfer-encoding',
+  'upgrade',
+  'content-length',
+  'accept-encoding',
+  'x-real-ip',
+  'true-client-ip',
+]);
 
-function buildCorsHeaders() {
+function buildCorsHeaders(request) {
+  const requestedHeaders = request?.headers?.get('Access-Control-Request-Headers');
   return {
     'Access-Control-Allow-Origin': '*',
-    'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-    'Access-Control-Allow-Headers': 'Content-Type, Accept, Authorization, Range, X-Requested-With',
+    'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
+    'Access-Control-Allow-Headers':
+      requestedHeaders ||
+      'Content-Type, Accept, Authorization, Range, X-Requested-With, accessToken, deviceSerial, channelNo, token',
     'Access-Control-Expose-Headers': 'Content-Length, Content-Range, Content-Type',
     'Access-Control-Max-Age': '86400',
+    Vary: 'Access-Control-Request-Headers',
   };
 }
 
-function jsonResponse(payload, status = 200) {
+function jsonResponse(payload, status = 200, request = null) {
   return new Response(JSON.stringify(payload), {
     status,
     headers: {
       'Content-Type': 'application/json; charset=utf-8',
       'Cache-Control': 'no-store',
-      ...buildCorsHeaders(),
+      ...buildCorsHeaders(request),
     },
   });
 }
@@ -50,7 +67,6 @@ function rewriteHlsPlaylist(playlistText, baseUrl, workerOrigin) {
       const trimmed = line.trim();
       if (!trimmed) return line;
 
-      // Rewrite URI="..." inside #EXT-X-KEY or #EXT-X-MAP tags
       if (trimmed.startsWith('#')) {
         return line.replace(/URI="([^"]+)"/g, (_match, rawUri) => {
           try {
@@ -65,7 +81,6 @@ function rewriteHlsPlaylist(playlistText, baseUrl, workerOrigin) {
         });
       }
 
-      // Rewrite segment / child playlist URL line
       try {
         const abs = new URL(trimmed, baseUrl);
         if (isAllowedEzvizHost(abs)) {
@@ -81,10 +96,18 @@ function rewriteHlsPlaylist(playlistText, baseUrl, workerOrigin) {
 
 async function forwardApi(request, targetUrl) {
   const headers = new Headers();
-  const contentType = request.headers.get('Content-Type');
-  if (contentType) headers.set('Content-Type', contentType);
-  const accept = request.headers.get('Accept');
-  if (accept) headers.set('Accept', accept);
+  for (const [k, v] of request.headers.entries()) {
+    const lower = k.toLowerCase();
+    if (
+      BLOCKED_FORWARD_HEADERS.has(lower) ||
+      lower.startsWith('cf-') ||
+      lower.startsWith('sec-') ||
+      lower.startsWith('x-forwarded-')
+    ) {
+      continue;
+    }
+    headers.set(k, v);
+  }
 
   const method = request.method.toUpperCase();
   const init = {
@@ -102,7 +125,7 @@ async function forwardApi(request, targetUrl) {
   const upstreamCt = upstream.headers.get('Content-Type');
   if (upstreamCt) outHeaders.set('Content-Type', upstreamCt);
   outHeaders.set('Cache-Control', 'no-store');
-  for (const [k, v] of Object.entries(buildCorsHeaders())) {
+  for (const [k, v] of Object.entries(buildCorsHeaders(request))) {
     outHeaders.set(k, v);
   }
 
@@ -116,18 +139,18 @@ async function forwardApi(request, targetUrl) {
 async function handleHlsProxy(request, url) {
   const rawTarget = url.searchParams.get('url');
   if (!rawTarget) {
-    return jsonResponse({ error: 'Missing url parameter' }, 400);
+    return jsonResponse({ error: 'Missing url parameter' }, 400, request);
   }
 
   let targetUrl;
   try {
     targetUrl = new URL(rawTarget);
   } catch {
-    return jsonResponse({ error: 'Invalid target URL' }, 400);
+    return jsonResponse({ error: 'Invalid target URL' }, 400, request);
   }
 
   if (!isAllowedEzvizHost(targetUrl)) {
-    return jsonResponse({ error: 'Host not allowed' }, 403);
+    return jsonResponse({ error: 'Host not allowed' }, 403, request);
   }
 
   const reqHeaders = new Headers();
@@ -150,7 +173,7 @@ async function handleHlsProxy(request, url) {
   const contentRange = upstream.headers.get('Content-Range');
   if (contentRange) outHeaders.set('Content-Range', contentRange);
   outHeaders.set('Cache-Control', isPlaylist ? 'no-cache, no-store' : 'public, max-age=30');
-  for (const [k, v] of Object.entries(buildCorsHeaders())) {
+  for (const [k, v] of Object.entries(buildCorsHeaders(request))) {
     outHeaders.set(k, v);
   }
 
@@ -173,7 +196,7 @@ async function handleHlsProxy(request, url) {
 export default {
   async fetch(request) {
     if (request.method === 'OPTIONS') {
-      return new Response(null, { status: 204, headers: buildCorsHeaders() });
+      return new Response(null, { status: 204, headers: buildCorsHeaders(request) });
     }
 
     const url = new URL(request.url);
@@ -181,11 +204,15 @@ export default {
 
     try {
       if (pathname === '/' || pathname === '/health') {
-        return jsonResponse({
-          ok: true,
-          service: 'global-tech-ezviz-proxy',
-          upstream: 'iusopen.ezvizlife.com',
-        });
+        return jsonResponse(
+          {
+            ok: true,
+            service: 'global-tech-ezviz-proxy',
+            upstream: 'iusopen.ezvizlife.com',
+          },
+          200,
+          request
+        );
       }
 
       if (pathname.startsWith('/api/')) {
@@ -201,10 +228,10 @@ export default {
         return await handleHlsProxy(request, url);
       }
 
-      return jsonResponse({ error: 'Not Found' }, 404);
+      return jsonResponse({ error: 'Not Found' }, 404, request);
     } catch (err) {
       console.error(JSON.stringify({ level: 'error', pathname, message: String(err) }));
-      return jsonResponse({ error: 'Upstream gateway error', detail: String(err) }, 502);
+      return jsonResponse({ error: 'Upstream gateway error', detail: String(err) }, 502, request);
     }
   },
 };
