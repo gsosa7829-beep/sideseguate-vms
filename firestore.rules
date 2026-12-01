@@ -664,7 +664,11 @@ service cloud.firestore {
             'updatedAt'
           ])
         );
-      allow delete: if isValidId(cameraId) && isAuthorizedOperator(existing().ownerId);
+      // Protects Barrio El Rosario (K26339151) from legacy cached browser tabs
+      // running old auto-purge lists while still allowing admin deletion if needed.
+      allow delete: if isValidId(cameraId) &&
+        isAuthorizedOperator(existing().ownerId) &&
+        (isAdmin() || !('deviceSerial' in existing()) || existing().deviceSerial != 'K26339151');
     }
 
     // 8. Collection Rules: /cloud_share_links/{token}
