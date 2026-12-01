@@ -89,11 +89,13 @@ const KNOWN_SERIAL_BY_CODE: Record<string, string> = {
 
 import {
   disableEzvizEncryption,
+  extractLatestEzvizTokenFromCameras,
   getAccessToken,
   hasEzvizCredentials,
   recoverEzvizTokenAfter10002,
   refreshEzvizToken,
   saveDeviceVerificationCode,
+  syncEzvizAuthFromRemote,
 } from './ezvizAuth';
 
 const KNOWN_CODE_BY_SERIAL: Record<string, string> = {
@@ -202,6 +204,12 @@ export async function runLiveSystemDiagnostics(cameras: Camera[]): Promise<LiveD
           } as Camera,
         ];
 
+  // Sincronizar el token más reciente de las cámaras antes de diagnosticar
+  const latestCamToken = extractLatestEzvizTokenFromCameras(targets);
+  if (latestCamToken) {
+    syncEzvizAuthFromRemote(latestCamToken);
+  }
+
   const results: LiveDeviceDiagItem[] = [];
 
   for (const cam of targets) {
@@ -217,23 +225,17 @@ export async function runLiveSystemDiagnostics(cameras: Camera[]): Promise<LiveD
     const t0 = Date.now();
 
     try {
-      const res = await fetch('https://iusopen.ezvizlife.com/api/lapp/v2/live/address/get', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-        body: new URLSearchParams({
-          accessToken: getEzvizAccessToken(),
-          deviceSerial: serial,
-          channelNo: String(ch),
-          protocol: '2',
-          quality: '2',
-          code,
-          supportH265: '1',
-        }),
+      const data = await postEzvizOpenApi('/api/lapp/v2/live/address/get', {
+        deviceSerial: serial,
+        channelNo: String(ch),
+        protocol: '2',
+        quality: '2',
+        code,
+        supportH265: '1',
       });
       const elapsed = Date.now() - t0;
-      const data = await res.json();
 
-      if (data.code === '200' && data.data?.url) {
+      if (data?.code === '200' && data.data?.url) {
         results.push({
           cameraName: cam.name,
           serial,
@@ -243,7 +245,7 @@ export async function runLiveSystemDiagnostics(cameras: Camera[]): Promise<LiveD
           latencyMs: elapsed,
           statusMessage: `EN LÍNEA · Stream HLS activo (${elapsed} ms)`,
         });
-      } else if (data.code === '20007') {
+      } else if (data?.code === '20007') {
         results.push({
           cameraName: cam.name,
           serial,
@@ -261,7 +263,7 @@ export async function runLiveSystemDiagnostics(cameras: Camera[]): Promise<LiveD
           codec: cam.codec || 'H.264',
           online: false,
           latencyMs: elapsed,
-          statusMessage: `Aviso de nube (Código ${data.code}): ${data.msg || 'Revisar equipo'}`,
+          statusMessage: `Aviso de nube (Código ${data?.code || 'red'}): ${data?.msg || 'Revisar equipo'}`,
         });
       }
     } catch {
