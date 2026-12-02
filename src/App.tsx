@@ -1706,7 +1706,7 @@ function AppShell() {
                     type="text"
                     value={cameraSearch}
                     onChange={(e) => setCameraSearch(e.target.value)}
-                    placeholder="Buscar por nombre, proyecto, serie o IP..."
+                    placeholder="Buscar cámara o carpeta..."
                     className="bg-transparent border-none text-xs text-white placeholder-neutral-500 focus:outline-none w-full"
                   />
                 </div>
@@ -1852,15 +1852,16 @@ function AppShell() {
                           ) : (
                             <div className="divide-y divide-neutral-800/70">
                               {group.items.map((cam) => {
-                                const is4g = isCamera4gDevice(cam);
-                                const camBytes = is4g ? getCamera4gSessionBytes(ocosTelemetry, cam.id) : 0;
+                                const camLinks = visibleShareLinks.filter((l) =>
+                                  (l.cameraIds || []).includes(cam.id)
+                                );
 
                                 return (
                                   <div
                                     key={cam.id}
                                     className="px-4 py-3 hover:bg-neutral-800/35 transition flex flex-col lg:flex-row lg:items-center justify-between gap-3"
                                   >
-                                    {/* Info Lineal: Nombre + Sección de Proyecto + Consumo 4G */}
+                                    {/* Info limpia: Nombre + Carpeta + Enlaces asociados */}
                                     <div className="min-w-0 flex-1 space-y-1">
                                       <div className="flex flex-wrap items-center gap-2">
                                         <span
@@ -1877,20 +1878,23 @@ function AppShell() {
                                         <span className="px-2 py-0.5 rounded bg-neutral-800/90 border border-neutral-700 text-[10px] font-semibold text-neutral-200">
                                           {group.name}
                                         </span>
-                                        {is4g && (
-                                          <span className="px-2 py-0.5 rounded bg-emerald-950/70 border border-emerald-500/30 text-[10px] font-mono text-emerald-300">
-                                            4G · {cam.codec} · {formatMobileDataUsage(camBytes)}
-                                          </span>
-                                        )}
                                       </div>
 
-                                      <div className="text-[11px] text-neutral-400 flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                                        <span className="font-mono text-neutral-500">
-                                          {cam.deviceSerial ? `Serie: ${cam.deviceSerial}` : `${cam.host}:${cam.port}`}
-                                        </span>
-                                        <span>·</span>
-                                        <span className="truncate">{cam.locationDesc}</span>
-                                      </div>
+                                      {camLinks.length > 0 && (
+                                        <div className="text-[11px] text-neutral-400 flex flex-wrap items-center gap-1.5">
+                                          {camLinks.map((lnk) => (
+                                            <span
+                                              key={lnk.id}
+                                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-neutral-950/80 border border-neutral-800 text-[10px] text-sky-300"
+                                            >
+                                              <Link2 className="w-2.5 h-2.5 shrink-0" />
+                                              <span className="truncate max-w-[260px]">
+                                                {lnk.title || `/${lnk.token}`}
+                                              </span>
+                                            </span>
+                                          ))}
+                                        </div>
+                                      )}
                                     </div>
 
                                     {/* Acciones Lineales: Mover Proyecto + Ver + Editar + Eliminar */}
@@ -2028,6 +2032,8 @@ function AppShell() {
         projects={visibleProjects}
         initialCamera={editingCamera}
         defaultProjectId={cameraModalDefaultProjectId}
+        shareLinks={visibleShareLinks}
+        onUpdateShareLink={handleSaveShareLink}
       />
 
       <ProjectModal
