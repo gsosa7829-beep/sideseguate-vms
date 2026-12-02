@@ -213,6 +213,26 @@ export async function runLiveSystemDiagnostics(cameras: Camera[]): Promise<LiveD
 
   const results: LiveDeviceDiagItem[] = [];
 
+  const deviceInfoCache = new Map<string, { online: boolean; isEncrypt: boolean }>();
+
+  const checkDeviceOnlineInfo = async (serial: string): Promise<{ online: boolean; isEncrypt: boolean } | null> => {
+    if (deviceInfoCache.has(serial)) return deviceInfoCache.get(serial)!;
+    try {
+      const info = await postEzvizOpenApi('/api/lapp/device/info', { deviceSerial: serial });
+      if (info?.code === '200' && info.data) {
+        const parsed = {
+          online: Number(info.data.status) === 1,
+          isEncrypt: Number(info.data.isEncrypt) === 1,
+        };
+        deviceInfoCache.set(serial, parsed);
+        return parsed;
+      }
+    } catch {
+      // ignore and fall back
+    }
+    return null;
+  };
+
   for (const cam of targets) {
     const serial =
       cam.deviceSerial ||
@@ -244,8 +264,55 @@ export async function runLiveSystemDiagnostics(cameras: Camera[]): Promise<LiveD
           codec: cam.codec || 'H.264',
           online: true,
           latencyMs: elapsed,
-          statusMessage: `EN LÍNEA · Stream HLS activo (${elapsed} ms)`,
+          statusMessage: `EN LÍNEA · Stream activo (${elapsed} ms)`,
         });
+      } else if (data?.code === '60019') {
+        // Cifrado de video habilitado en el equipo: HLS devuelve 60019 aunque el DVR
+        // esté 100% en línea y transmitiendo por EZopen (protocol=1). Verificamos estado real.
+        const devInfo = await checkDeviceOnlineInfo(serial);
+        const totalElapsed = Date.now() - t0;
+        if (devInfo?.online) {
+          results.push({
+            cameraName: cam.name,
+            serial,
+            channel: ch,
+            codec: cam.codec || 'H.264',
+            online: true,
+            latencyMs: totalElapsed,
+            statusMessage: `EN LÍNEA · Stream EZopen cifrado activo (${totalElapsed} ms)`,
+          });
+        } else if (devInfo && !devInfo.online) {
+          results.push({
+            cameraName: cam.name,
+            serial,
+            channel: ch,
+            codec: cam.codec || 'H.264',
+            online: false,
+            latencyMs: totalElapsed,
+            statusMessage: 'SIN CONEXIÓN (el DVR no tiene internet o energía en sitio)',
+          });
+        } else {
+          // Si device/info no respondió, validamos con EZopen (protocol=1)
+          const ezData = await postEzvizOpenApi('/api/lapp/v2/live/address/get', {
+            deviceSerial: serial,
+            channelNo: String(ch),
+            protocol: '1',
+            quality: '2',
+            code,
+          });
+          const isOnline = ezData?.code === '200' && Boolean(ezData.data?.url);
+          results.push({
+            cameraName: cam.name,
+            serial,
+            channel: ch,
+            codec: cam.codec || 'H.264',
+            online: isOnline,
+            latencyMs: Date.now() - t0,
+            statusMessage: isOnline
+              ? `EN LÍNEA · Stream EZopen cifrado activo (${Date.now() - t0} ms)`
+              : `SIN CONEXIÓN (Código ${ezData?.code || '60019'}): ${ezData?.msg || 'Revisar equipo'}`,
+          });
+        }
       } else if (data?.code === '20007') {
         results.push({
           cameraName: cam.name,
@@ -257,15 +324,28 @@ export async function runLiveSystemDiagnostics(cameras: Camera[]): Promise<LiveD
           statusMessage: 'SIN CONEXIÓN (Código 20007: el DVR no tiene internet o router 4G apagado)',
         });
       } else {
-        results.push({
-          cameraName: cam.name,
-          serial,
-          channel: ch,
-          codec: cam.codec || 'H.264',
-          online: false,
-          latencyMs: elapsed,
-          statusMessage: `Aviso de nube (Código ${data?.code || 'red'}): ${data?.msg || 'Revisar equipo'}`,
-        });
+        const devInfo = await checkDeviceOnlineInfo(serial);
+        if (devInfo?.online) {
+          results.push({
+            cameraName: cam.name,
+            serial,
+            channel: ch,
+            codec: cam.codec || 'H.264',
+            online: true,
+            latencyMs: Date.now() - t0,
+            statusMessage: `EN LÍNEA · Equipo conectado en nube (${Date.now() - t0} ms)`,
+          });
+        } else {
+          results.push({
+            cameraName: cam.name,
+            serial,
+            channel: ch,
+            codec: cam.codec || 'H.264',
+            online: false,
+            latencyMs: elapsed,
+            statusMessage: `Aviso de nube (Código ${data?.code || 'red'}): ${data?.msg || 'Revisar equipo'}`,
+          });
+        }
       }
     } catch {
       results.push({

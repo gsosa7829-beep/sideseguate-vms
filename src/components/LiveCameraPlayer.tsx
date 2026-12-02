@@ -1138,6 +1138,19 @@ const LiveCameraPlayerComponent: React.FC<LiveCameraPlayerProps> = ({
       if (tryDvrEzFallback()) return;
 
       if (result.errorCode === '60019' || /encrypt/i.test(result.error || '')) {
+        if (effectiveVerificationCode && useHlsFallback) {
+          // El equipo tiene cifrado activo (isEncrypt=1), por lo que HLS siempre devuelve 60019.
+          // Como ya tenemos el código de verificación, volvemos a EZopen en lugar de pedir clave.
+          setNeedsEncryptionCode(false);
+          setIsReconnecting(true);
+          retryTimer = setTimeout(() => {
+            if (!cancelled) {
+              setUseHlsFallback(false);
+              setReconnectVersion((v) => v + 1);
+            }
+          }, 1500);
+          return;
+        }
         setNeedsEncryptionCode(true);
         setIsOffline(true);
         setIsReconnecting(false);
