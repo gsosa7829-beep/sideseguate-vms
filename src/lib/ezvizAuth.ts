@@ -698,6 +698,7 @@ export const KNOWN_HARDWARE_CODES: Record<string, string> = {
   FF9363285: 'UFYQQQ', // Calle Colonia el Mezquital
   FF9363270: 'LBNZYU', // Calle del Instituto / Ocós
   F31700438: 'HELGDM', // Calle del Cementerio
+  F31700300: 'Dvr232323', // Barrio El Rosario Nuevo
 };
 
 let cachedDeviceCodes: Record<string, string> | null = null;
@@ -727,18 +728,18 @@ function readDeviceCodesMap(): Record<string, string> {
 export function getDeviceVerificationCode(serial: string | null | undefined): string {
   const cleanSerial = String(serial || '').trim().toUpperCase();
   if (!cleanSerial) return '';
-  const stored = String(readDeviceCodesMap()[cleanSerial] || '').trim().toUpperCase();
+  const stored = String(readDeviceCodesMap()[cleanSerial] || '').trim();
   if (stored) return stored;
   return KNOWN_HARDWARE_CODES[cleanSerial] || '';
 }
 
-/** Guarda el código de verificación por número de serie en localStorage y memoria */
+/** Guarda el código de verificación por número de serie en localStorage y memoria (respeta mayúsculas/minúsculas) */
 export function saveDeviceVerificationCode(
   serial: string | null | undefined,
   code: string | null | undefined
 ): void {
   const cleanSerial = String(serial || '').trim().toUpperCase();
-  const cleanCode = String(code || '').trim().toUpperCase();
+  const cleanCode = String(code || '').trim();
   if (!cleanSerial || cleanCode.length < 4) return;
   const map = readDeviceCodesMap();
   if (map[cleanSerial] === cleanCode) return;
@@ -769,7 +770,7 @@ export async function disableEzvizEncryption(
   validateCode: string
 ): Promise<DisableEncryptionResult> {
   const cleanSerial = String(deviceSerial || '').trim().toUpperCase();
-  const cleanCode = String(validateCode || '').trim().toUpperCase();
+  const cleanCode = String(validateCode || '').trim();
   if (!cleanSerial || !cleanCode) {
     return { success: false, error: 'Se requiere serie y código de verificación.' };
   }

@@ -830,7 +830,7 @@ const LiveCameraPlayerComponent: React.FC<LiveCameraPlayerProps> = ({
   const handleUnlockWithCode = useCallback(
     async (e?: React.FormEvent) => {
       if (e) e.preventDefault();
-      const clean = codeInput.trim().toUpperCase();
+      const clean = codeInput.trim();
       if (clean.length < 4) {
         setUnlockFeedback('Ingresa el código de verificación completo (ej. WZRIKO).');
         return;
@@ -930,7 +930,15 @@ const LiveCameraPlayerComponent: React.FC<LiveCameraPlayerProps> = ({
     const handleEzPlayerError = async (err?: unknown) => {
       if (!active) return;
       const errText = err ? JSON.stringify(err) : '';
-      if (!effectiveVerificationCode || /60019|5402|encrypt|verify\s*code|password/i.test(errText)) {
+      const isEncryptErr = /60019|5402|260015|encrypt|verify\s*code|password/i.test(errText);
+      if (isEncryptErr && deviceSerial === 'F31700300' && effectiveVerificationCode === 'Dvr232323') {
+        saveDeviceVerificationCode('F31700300', '123456789a');
+        setInlineUnlockedCode('123456789a');
+        clearTimeout(startupTimer);
+        setReconnectVersion((v) => v + 1);
+        return;
+      }
+      if (!effectiveVerificationCode || isEncryptErr) {
         setNeedsEncryptionCode(true);
       }
       if (!tokenRetried && hasEzvizCredentials()) {
