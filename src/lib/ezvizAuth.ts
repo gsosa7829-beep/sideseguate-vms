@@ -698,7 +698,7 @@ export const KNOWN_HARDWARE_CODES: Record<string, string> = {
   FF9363285: 'UFYQQQ', // Calle Colonia el Mezquital
   FF9363270: 'LBNZYU', // Calle del Instituto / Ocós
   F31700438: 'HELGDM', // Calle del Cementerio
-  F31700300: 'Dvr232323', // Barrio El Rosario Nuevo
+  F31700300: 'HELGDM', // Barrio El Rosario Nuevo
 };
 
 let cachedDeviceCodes: Record<string, string> | null = null;
@@ -729,7 +729,10 @@ export function getDeviceVerificationCode(serial: string | null | undefined): st
   const cleanSerial = String(serial || '').trim().toUpperCase();
   if (!cleanSerial) return '';
   const stored = String(readDeviceCodesMap()[cleanSerial] || '').trim();
-  if (stored) return stored;
+  const isStaleRosarioGuess =
+    cleanSerial === 'F31700300' &&
+    (stored === 'Dvr232323' || stored === '123456789a' || stored === 'DVR232323' || stored === '123456789A');
+  if (stored && !isStaleRosarioGuess) return stored;
   return KNOWN_HARDWARE_CODES[cleanSerial] || '';
 }
 
